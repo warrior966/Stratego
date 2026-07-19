@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stratego: Rommel contra la IA</title>
+    <style>
+        body { background: #dfc28c; font-family: 'Courier New', Courier, monospace; text-align: center; color: #3e2723; }
+        h1 { margin: 10px 0; }
+        #info-panel { background: #b59b6d; padding: 10px; max-width: 500px; margin: 0 auto 15px; border-radius: 5px; font-weight: bold; }
+        #log { font-style: italic; color: #5d4037; min-height: 20px; margin-bottom: 10px; }
+        #tablero { display: grid; grid-template-columns: repeat(6, 65px); grid-template-rows: repeat(6, 65px); gap: 4px; justify-content: center; margin: 20px auto; }
+        .casilla { width: 65px; height: 65px; background: #e6cb9c; border: 2px solid #a1887f; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; cursor: pointer; user-select: none; border-radius: 4px; }
+        .casilla:hover { background: #d7ccc8; }
+        .pieza { width: 90%; height: 90%; border-radius: 4px; display: flex; align-items: center; justify-content: center; font-weight: bold; color: white; text-shadow: 1px 1px 2px black; }
+        .montgomery { background-color: #1565c0; border: 2px solid #0d47a1; }
+        .rommel-oculto { background-color: #4e342e; border: 2px solid #3e2723; }
+        .rommel-visible { background-color: #c62828; border: 2px solid #b71c1c; }
+        .seleccionada { border: 2px dashed #ffd54f !important; transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+    <h1>Misión Solitario: El Alamein</h1>
+    <div id="info-panel">Tu turno, Comandante Montgomery</div>
+    <div id="log">Posiciona tus tropas o inicia la marcha.</div>
+    <div id="tablero"></div>
+
+    <script>
+        // Valores de combate de Stratego
+        const RANGOS = {
+            "Mariscal": 10, "General": 9, "Minador": 3, "Espía": 1, "Bomba": 0, "Bandera": -1
+        };
+
+        // El jugador es Montgomery (Azul), el Bot es Rommel (Rojo)
+        let tablero = {};
+        let casillaSeleccionada = null;
+        let juegoTerminado = false;
+
+        // Configuración de ejércitos (8 piezas para un mapa rápido de 6x6)
+        const piezasMontgomery = ["Mariscal", "General", "Minador", "Minador", "Espía", "Bomba", "Bomba", "Bandera"];
+        const piezasRommel = ["Mariscal", "General", "Minador", "Minador", "Espía", "Bomba", "Bomba", "Bandera"];
+
+        const infoPanel = document.getElementById('info-panel');
+        const logPanel = document.getElementById('log');
+        const tableroDiv = document.getElementById('tablero');
+
+        // Inicializar posiciones fijas para arrancar rápido
+        function inicializarPartida() {
+            // Desplegar Montgomery (Filas inferiores: 4 y 5)
+            let posM = [24, 25, 26, 27, 30, 31, 32, 33];
+            piezasMontgomery.forEach((rango, i) => {
+                tablero[posM[i]] = { bando: 'Montgomery', rango: rango, revelado: true };
+            });
+
+            // Desplegar Bot Rommel (Filas superiores: 0 y 1) de forma aleatoria para que varíe cada partida
+            let posR = [2, 3, 4, 5, 8, 9, 10, 11];
+            let piezasR_mezcladas = [...piezasRommel].sort(() => Math.random() - 0.5);
+            posR.forEach((casilla, i) => {
+                tablero[casilla] = { bando: 'Rommel', rango: piezasR_mezcladas[i], revelado: false };
+            });
+
+            renderizarTablero();
+        }
+
+        function renderizarTablero() {
+            tableroDiv.innerHTML = '';
+            for (let i = 0; i < 36; i++) {
+                const casilla = document.createElement('div');
+                casilla.classList.add('casilla');
+                casilla.dataset.id = i;
+
+                const pieza = tablero[i];
+                if (pieza) {
+                    const piezaDiv = document.createElement('div');
+                    piezaDiv.classList.add('pieza');
+
+                    if (pieza.bando === 'Montgomery') {
+                        piezaDiv.classList.add('montgomery');
+                        piezaDiv.innerText = pieza.rango.substring(0, 4);
+                    } else {
+                        // Niebla de guerra para las piezas del bot
+                        if (pieza.revelado || juegoTerminado) {
+                            piezaDiv.classList.add('rommel-visible');
+                            piezaDiv.innerText = pieza.rango.substring(0, 4);
+                        } else {
+                            piezaDiv.classList.add('rommel-oculto');
+                            piezaDiv.innerText = "❓";
+                        }
+                    }
+                    casilla.appendChild(piezaDiv);
+                }
+
+                casilla.addEventListener('click', () => gestionarClick(i));
+                tableroDiv.appendChild(casilla);
+            }
+        }
+
+        function gestionarClick(id) {
+            if (juegoTerminado) return;
+
+            const pieza = tablero[id];
+
+            if (casillaSeleccionada === null) {
+                if (pieza && pieza.bando === 'Montgomery') {
+                    if (pieza.rango === "Bomba" || pieza.rango === "Bandera") return; // Inmóviles
+                    casillaSeleccionada = id;
+                    document.querySelectorAll('.casilla')[id].classList.add('seleccionada');
+                }
+            } else {
+                let origen = casillaSeleccionada;
+                document.querySelectorAll('.casilla')[origen].classList.remove('seleccionada');
+                casillaSeleccionada = null;
+
+                if (esMovimientoValido(origen, id)) {
+                    ejecutarMovimiento(origen, id, 'Montgomery');
+                    
+                    if (!juegoTerminado) {
+                        infoPanel.innerText = "El bot de Rommel está pensando...";
+                        setTimeout(turnoDelBot, 800); // Pequeña pausa para simular pensamiento
+                    }
+                }
+            }
+        }
+
+        function esMovimientoValido(origen, destino) {
+            let piezaOrigen = tablero[origen];
+            let piezaDestino = tablero[destino];
+
+            // No se puede mover al mismo lugar ni sobre piezas propias
+            if (origen === destino) return false;
+            if (piezaDestino && piezaDestino.bando === piezaOrigen.bando) return false;
+
+            // Movimiento en cruz (1 sola casilla arriba, abajo, izq, der)
+            let filaO = Math.floor(origen / 6);
+            let colO = origen % 6;
+            let filaD = Math.floor(destino / 6);
+            let colD = destino % 6;
+
+            let distanciaFila = Math.abs(filaO - filaD);
+            let distanciaCol = Math.abs(colO - colD);
+
+            return (distanciaFila + distanciaCol === 1);
+        }
+
+        function ejecutarMovimiento(origen, destino, bando) {
+            let atacante = tablero[origen];
+            let defensor = tablero[destino];
+
+            if (!defensor) {
+                // Movimiento libre
+                tablero[destino] = atacante;
+                delete tablero[origen];
+                logPanel.innerText = `${bando} avanzó posiciones.`;
+            } else {
+                // Resolución de batalla (Stratego)
+                atacante.revelado = true;
+                defensor.revelado = true;
+
+                if (defensor.rango === "Bandera") {
+                    logPanel.innerText = `¡${bando} capturó la Bandera rival! Fin de la guerra.`;
+                    finalizarJuego(bando);
+                    return;
+                }
+
+                if (defensor.rango === "Bomba") {
+                    if (atacante.rango === "Minador") {
+                        tablero[destino] = atacante;
+                        logPanel.innerText = `¡El Minador de ${bando} desactivó una Bomba!`;
+                    } else {
+                        logPanel.innerText = `¡La unidad de ${bando} explotó contra una Bomba!`;
+                    }
+                    delete tablero[origen];
+                } else if (atacante.rango === "Espía" && defensor.rango === "Mariscal") {
+                    tablero[destino] = atacante;
+                    delete tablero[origen];
+                    logPanel.innerText = `¡El Espía de ${bando} eliminó al Mariscal rival!`;
+                } else {
+                    let poderA = RANGOS[atacante.rango];
+                    let poderD = RANGOS[defensor.rango];
+
+                    if (poderA > poderD) {
+                        tablero[destino] = atacante;
+                        delete tablero[origen];
+                        logPanel.innerText = `¡${bando} (${atacante.rango}) venció al (${defensor.rango}) enemigo!`;
+                    } else if (poderA < poderD) {
+                        delete tablero[origen];
+                        logPanel.innerText = `¡${bando} (${atacante.rango}) cayó ante el (${defensor.rango}) enemigo!`;
+                    } else {
+                        delete tablero[origen];
+                        delete tablero[destino];
+                        logPanel.innerText = `¡Empate! Ambas unidades (${atacante.rango}) se destruyen.`;
+                    }
+                }
+            }
+            renderizarTablero();
+        }
+
+        // Inteligencia Artificial Básica para Rommel
+        function turnoDelBot() {
+            if (juegoTerminado) return;
+
+            let movimientosPosibles = [];
+
+            // Buscar todas las fichas del Bot y ver cuáles pueden moverse
+            for (let i = 0; i < 36; i++) {
+                if (tablero[i] && tablero[i].bando === 'Rommel') {
+                    if (tablero[i].rango === "Bomba" || tablero[i].rango === "Bandera") continue;
+
+                    // Probar casillas adyacentes en cruz
+                    let adyacentes = [i - 6, i + 6, i - 1, i + 1];
+                    for (let dest of adyacentes) {
+                        if (dest >= 0 && dest < 36 && esMovimientoValido(i, dest)) {
+                            // Evitar saltos de línea raros en los bordes laterales del tablero
+                            if (Math.abs((i % 6) - (dest % 6)) > 1) continue; 
+                            
+                            let puntuacion = 1; // Movimiento base neutro
+                            
+                            // Prioridad alta si puede atacar una pieza del jugador
+                            if (tablero[dest] && tablero[dest].bando === 'Montgomery') {
+                                puntuacion = 5;
+                            }
+                            
+                            movimientosPosibles.push({ origen: i, destino: dest, peso: puntuacion });
+                        }
+                    }
+                }
+            }
+
+            if (movimientosPosibles.length > 0) {
+                // Ordenar por prioridad para que el bot intente atacar si tiene la oportunidad
+                movimientosPosibles.sort((a, b) => b.peso - a.peso);
+                
+                // Si hay ataques, toma el mejor. Si no, elige un movimiento aleatorio común
+                let mejoresMovimientos = movimientosPosibles.filter(m => m.peso === movimientosPosibles[0].peso);
+                let eleccion = mejoresMovimientos[Math.floor(Math.random() * mejoresMovimientos.length)];
+
+                ejecutarMovimiento(eleccion.origen, eleccion.destino, 'Rommel');
+            }
+
+            infoPanel.innerText = "Tu turno, Comandante Montgomery";
+        }
+
+        function finalizarJuego(ganador) {
+            juegoTerminado = true;
+            infoPanel.innerHTML = `🏆 Victoria para: <span style="color: ${ganador === 'Montgomery' ? '#0d47a1' : '#b71c1c'}">${ganador}</span>`;
+            renderizarTablero(); // Revela todas las fichas al acabar
+        }
+
+        // Arrancar
+        inicializarPartida();
+    </script>
+</body>
+</html>
